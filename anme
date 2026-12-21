@@ -1,7 +1,6 @@
--- language: Lua (Luau), file: anme_full.lua, target: Roblox via Xeno v2
--- *Menu builds once per tab switch, updates in place — no per-frame Drawing.*
--- *Silent aim via hookmetamethod if available, else vector fallback.*
--- *ESP on by default incl. skeleton. Speed/noclip/fly in Main tab.*
+-- language: Lua (Luau), file: anme_safe.lua, target: Roblox via Xeno v2
+-- *No hookmetamethod, no getrawmetatable, no skeleton lines.
+--  ESP updates every 2nd frame to cut Drawing load. Vector aim only on E.*
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -11,200 +10,66 @@ local UserInputService = game:GetService("UserInputService")
 local LocalPlayer = Players.LocalPlayer
 local Camera = Workspace.CurrentCamera
 
--- ==== CONFIG ====
 local CFG = {
     esp = true, espBox = true, espName = true, espHealth = true, espDist = true,
-    espSkeleton = true, espMaxDist = 1500, teamCheck = true,
-
-    aimbot = true, aimMode = "silent", aimKey = Enum.KeyCode.E,
-    fov = 80, hitChance = 100, hitPosition = "Head", smooth = 0.12,
-
-    speed = false, speedValue = 35,
-    noclip = false,
-    fly = false, flySpeed = 50,
+    espMaxDist = 1500, teamCheck = true,
+    aimbot = true, aimKey = Enum.KeyCode.E, fov = 80,
+    hitPosition = "Head", smooth = 0.12,
+    speed = false, speedValue = 35, noclip = false,
 }
 
 local T = {
-    bg=Color3.fromRGB(18,14,26), panel=Color3.fromRGB(26,20,38),
-    header=Color3.fromRGB(14,10,22), border=Color3.fromRGB(60,40,95),
     accent=Color3.fromRGB(185,140,255), accent2=Color3.fromRGB(245,240,255),
-    dim=Color3.fromRGB(150,140,175), text=Color3.fromRGB(240,235,255),
-    risk=Color3.fromRGB(255,120,160), green=Color3.fromRGB(80,200,120),
+    dim=Color3.fromRGB(150,140,175), risk=Color3.fromRGB(255,120,160),
 }
 
--- ==== DRAWING GUARD ====
+-- Drawing guard
 local DRAW_OK = false
 pcall(function()
     if Drawing and Drawing.new then
-        local p = Drawing.new("Text"); if p then
-            p.Visible = false; if p.Remove then p:Remove() end; DRAW_OK = true
-        end
+        local p = Drawing.new("Text")
+        if p then p.Visible=false; if p.Remove then p:Remove() end; DRAW_OK=true end
     end
 end)
-if not DRAW_OK then warn("[Anme] Drawing unavailable — ESP/menu off, aimbot runs.") end
+if not DRAW_OK then warn("[Anme] Drawing unavailable — ESP off, aimbot runs.") end
 
 local function newRect(pos,size,color,filled,thick)
     if not DRAW_OK then return nil end
     local ok,r = pcall(function()
         local o=Drawing.new("Rectangle"); o.Position=pos; o.Size=size; o.Color=color
-        o.Filled=filled or false; o.Thickness=thick or 1; o.Visible=true; return o
+        o.Filled=filled or false; o.Thickness=thick or 1; o.Visible=false; return o
     end); return ok and r or nil
 end
 local function newText(pos,text,color,size,center)
     if not DRAW_OK then return nil end
     local ok,t = pcall(function()
         local o=Drawing.new("Text"); o.Position=pos; o.Text=text; o.Color=color
-        o.Size=size or 13; o.Center=center or false; o.Outline=true; o.Visible=true; return o
+        o.Size=size or 13; o.Center=center or false; o.Outline=true; o.Visible=false; return o
     end); return ok and t or nil
-end
-local function newLine(a,b,color,thick)
-    if not DRAW_OK then return nil end
-    local ok,l = pcall(function()
-        local o=Drawing.new("Line"); o.From=a; o.To=b; o.Color=color
-        o.Thickness=thick or 1; o.Visible=true; return o
-    end); return ok and l or nil
 end
 local function setV(o,v) if o then pcall(function() o.Visible=v end) end end
 local function setT(o,s) if o then pcall(function() o.Text=s end) end end
 local function setP(o,p) if o then pcall(function() o.Position=p end) end end
 local function setS(o,s) if o then pcall(function() o.Size=s end) end end
-local function setLine(o,a,b) if o then pcall(function() o.From=a; o.To=b end) end end
 local function safeRemove(o) if o and o.Remove then pcall(function() o:Remove() end) end end
 
--- ==== MENU ====
-local Menu = { open=true, x=30, y=30, w=540, h=420, tab="Main",
-    tabs={"Main","Visuals","Settings"}, built=false, items={}, clickables={},
-    dragging=false, dragOff=Vector2.new(0,0), dragSlider=nil, pulse=0, bindTarget=nil }
-
-local function clearMenu()
-    for _,o in pairs(Menu.items) do safeRemove(o) end
-    Menu.items={}; Menu.clickables={}; Menu.built=false
-end
-local function inRect(p,pos,size)
-    return p.X>=pos.X and p.X<=pos.X+size.X and p.Y>=pos.Y and p.Y<=pos.Y+size.Y
-end
-local function addClick(id,pos,size,onClick,onDrag)
-    table.insert(Menu.clickables,{id=id,pos=pos,size=size,onClick=onClick,onDrag=onDrag})
-end
-
-local function buildMenu()
-    if not DRAW_OK then return end
-    clearMenu()
-    local x,y,w,h = Menu.x,Menu.y,Menu.w,Menu.h
-    local pulse = 0.65+0.35*math.sin(Menu.pulse*3)
-    local accent = Color3.new(T.accent.R*pulse,T.accent.G*pulse,T.accent.B*pulse)
-
-    Menu.items.bg = newRect(Vector2.new(x,y),Vector2.new(w,h),T.bg,true,1)
-    Menu.items.border = newRect(Vector2.new(x,y),Vector2.new(w,h),T.border,false,2)
-    Menu.items.header = newRect(Vector2.new(x,y),Vector2.new(w,44),T.header,true,1)
-    Menu.items.headerLine = newRect(Vector2.new(x,y+42),Vector2.new(w,2),accent,true,1)
-    Menu.items.title = newText(Vector2.new(x+16,y+10),"Anme",accent,22,false)
-    Menu.items.sub = newText(Vector2.new(x+80,y+18),"Xeno build",T.accent2,12,false)
-
-    local tabX = x+w-12
-    for i=#Menu.tabs,1,-1 do
-        local name=Menu.tabs[i]; local width=#name*8+18; tabX=tabX-width
-        local on=(Menu.tab==name)
-        Menu.items["tab_"..name]=newText(Vector2.new(tabX+width/2,y+14),name,on and T.accent2 or T.dim,13,true)
-        if on then Menu.items["tabline_"..name]=newRect(Vector2.new(tabX,y+38),Vector2.new(width,3),accent,true,1) end
-        addClick("tab_"..name,Vector2.new(tabX,y),Vector2.new(width,44),function() Menu.tab=name; buildMenu() end)
-        tabX=tabX-6
-    end
-
-    local pad=12; local panelY=y+52; local panelH=h-60
-    local colW=(w-pad*3)/2; local leftX=x+pad; local rightX=leftX+colW+pad
-    Menu.items.leftPanel=newRect(Vector2.new(leftX,panelY),Vector2.new(colW,panelH),T.panel,true,1)
-    Menu.items.leftBorder=newRect(Vector2.new(leftX,panelY),Vector2.new(colW,panelH),T.border,false,1)
-    Menu.items.rightPanel=newRect(Vector2.new(rightX,panelY),Vector2.new(colW,panelH),T.panel,true,1)
-    Menu.items.rightBorder=newRect(Vector2.new(rightX,panelY),Vector2.new(colW,panelH),T.border,false,1)
-
-    local curY=panelY+10
-    local function checkbox(label,key,target)
-        local bx=leftX+12; local on=target[key]
-        Menu.items["cb_"..key]=newRect(Vector2.new(bx,curY),Vector2.new(16,16),on and accent or Color3.fromRGB(70,55,100),true,1)
-        Menu.items["cb_"..key.."_lbl"]=newText(Vector2.new(bx+24,curY),label,T.text,13,false)
-        addClick("cb_"..key,Vector2.new(bx,curY),Vector2.new(colW-24,20),function() target[key]=not target[key]; buildMenu() end)
-        curY=curY+28
-    end
-    local function slider(label,key,target,minv,maxv,step)
-        local bx=leftX+12; local val=target[key]
-        Menu.items["sl_"..key.."_lbl"]=newText(Vector2.new(bx,curY),label,T.text,13,false)
-        Menu.items["sl_"..key.."_val"]=newText(Vector2.new(leftX+colW-12,curY),tostring(val),T.accent2,13,false)
-        local trackY=curY+18; local trackW=colW-24
-        Menu.items["sl_"..key.."_track"]=newRect(Vector2.new(bx,trackY),Vector2.new(trackW,6),Color3.fromRGB(45,35,70),true,1)
-        local t=(val-minv)/(maxv-minv)
-        Menu.items["sl_"..key.."_fill"]=newRect(Vector2.new(bx,trackY),Vector2.new(trackW*t,6),accent,true,1)
-        addClick("sl_"..key,Vector2.new(bx,trackY-4),Vector2.new(trackW,14),nil,function(mx)
-            local rel=math.clamp((mx-bx)/trackW,0,1)
-            target[key]=math.floor((minv+(maxv-minv)*rel)/step+0.5)*step; buildMenu()
-        end)
-        curY=curY+40
-    end
-
-    if Menu.tab=="Main" then
-        checkbox("Aimbot","aimbot",CFG)
-        slider("FOV","fov",CFG,10,300,1)
-        slider("Hit chance","hitChance",CFG,0,100,1)
-        slider("Smooth","smooth",CFG,0.02,0.5,0.01)
-        checkbox("Speedhack","speed",CFG)
-        slider("Speed value","speedValue",CFG,16,120,1)
-        checkbox("Noclip","noclip",CFG)
-        checkbox("Fly","fly",CFG)
-        slider("Fly speed","flySpeed",CFG,10,200,1)
-
-        local ry=panelY+10
-        Menu.items.aimLbl=newText(Vector2.new(rightX+12,ry),"Aim mode",T.text,13,false); ry=ry+22
-        for i,m in ipairs({{"silent","Silent"},{"vector","Vector"}}) do
-            local by=ry+(i-1)*30; local on=(CFG.aimMode==m[1])
-            Menu.items["mode_"..m[1]]=newRect(Vector2.new(rightX+12,by),Vector2.new(colW-24,24),on and accent or Color3.fromRGB(45,35,70),true,1)
-            Menu.items["mode_"..m[1].."_lbl"]=newText(Vector2.new(rightX+24,by+4),m[2],on and T.bg or T.text,13,false)
-            addClick("mode_"..m[1],Vector2.new(rightX+12,by),Vector2.new(colW-24,24),function() CFG.aimMode=m[1]; buildMenu() end)
-        end
-        ry=ry+70
-        Menu.items.hitLbl=newText(Vector2.new(rightX+12,ry),"Hit position",T.text,13,false); ry=ry+22
-        for i,p in ipairs({{"Head","Head"},{"Torso","Torso"},{"Thigh","Thigh"}}) do
-            local by=ry+(i-1)*30; local on=(CFG.hitPosition==p[1])
-            Menu.items["pos_"..p[1]]=newRect(Vector2.new(rightX+12,by),Vector2.new(colW-24,24),on and accent or Color3.fromRGB(45,35,70),true,1)
-            Menu.items["pos_"..p[1].."_lbl"]=newText(Vector2.new(rightX+24,by+4),p[2],on and T.bg or T.text,13,false)
-            addClick("pos_"..p[1],Vector2.new(rightX+12,by),Vector2.new(colW-24,24),function() CFG.hitPosition=p[1]; buildMenu() end)
-        end
-    elseif Menu.tab=="Visuals" then
-        checkbox("ESP","esp",CFG)
-        checkbox("Box","espBox",CFG)
-        checkbox("Skeleton","espSkeleton",CFG)
-        checkbox("Name","espName",CFG)
-        checkbox("Health","espHealth",CFG)
-        checkbox("Distance","espDist",CFG)
-        slider("Max distance","espMaxDist",CFG,100,3000,50)
-    else
-        checkbox("Team check","teamCheck",CFG)
-    end
-    Menu.built=true
-end
-
--- ==== ESP CACHE (with skeleton) ====
+-- ESP cache
 local espCache = {}
 local function initESP(plr)
     if not DRAW_OK then return end
     if plr==LocalPlayer or espCache[plr] then return end
-    local t = {
+    espCache[plr] = {
         box=newRect(Vector2.new(0,0),Vector2.new(1,1),T.accent,false,1),
         name=newText(Vector2.new(0,0),"",T.accent2,13,true),
         health=newText(Vector2.new(0,0),"",T.risk,12,true),
         dist=newText(Vector2.new(0,0),"",T.dim,11,true),
-        bones={},
     }
-    for _=1,15 do table.insert(t.bones,newLine(Vector2.new(0,0),Vector2.new(0,0),T.accent2,1.5)) end
-    setV(t.box,false); setV(t.name,false); setV(t.health,false); setV(t.dist,false)
-    espCache[plr]=t
 end
 for _,p in ipairs(Players:GetPlayers()) do initESP(p) end
 Players.PlayerAdded:Connect(initESP)
 Players.PlayerRemoving:Connect(function(plr)
     local t=espCache[plr]
-    if t then for _,o in pairs(t) do
-        if type(o)=="table" then for _,b in ipairs(o) do safeRemove(b) end else safeRemove(o) end
-    end espCache[plr]=nil end
+    if t then for _,o in pairs(t) do safeRemove(o) end espCache[plr]=nil end
 end)
 
 local function getChar(plr)
@@ -213,7 +78,7 @@ local function getChar(plr)
     local head=c:FindFirstChild("Head")
     local hum=c:FindFirstChildOfClass("Humanoid")
     if not root or not hum then return nil end
-    return root,head or root,hum,c
+    return root,head or root,hum
 end
 local function sameTeam(plr)
     if not CFG.teamCheck then return false end
@@ -222,47 +87,13 @@ end
 local function hideAll(t)
     if not t then return end
     setV(t.box,false); setV(t.name,false); setV(t.health,false); setV(t.dist,false)
-    for _,b in ipairs(t.bones) do setV(b,false) end
-end
-
-local SKELETON_PAIRS = {
-    {"Head","UpperTorso"},{"UpperTorso","LowerTorso"},
-    {"UpperTorso","LeftUpperArm"},{"LeftUpperArm","LeftLowerArm"},
-    {"LeftLowerArm","LeftHand"},{"UpperTorso","RightUpperArm"},
-    {"RightUpperArm","RightLowerArm"},{"RightLowerArm","RightHand"},
-    {"LowerTorso","LeftUpperLeg"},{"LeftUpperLeg","LeftLowerLeg"},
-    {"LeftLowerLeg","LeftFoot"},{"LowerTorso","RightUpperLeg"},
-    {"RightUpperLeg","RightLowerLeg"},{"RightLowerLeg","RightFoot"},
-}
-
-local function renderSkeleton(plr,char,t)
-    if not CFG.espSkeleton then for _,b in ipairs(t.bones) do setV(b,false) end return end
-    local idx=1
-    for _,pair in ipairs(SKELETON_PAIRS) do
-        local a=char:FindFirstChild(pair[1]); local b=char:FindFirstChild(pair[2])
-        if a and b then
-            local pa,oa=Camera:WorldToViewportPoint(a.Position)
-            local pb,ob=Camera:WorldToViewportPoint(b.Position)
-            local line=t.bones[idx]
-            if line then
-                if oa and ob then
-                    setLine(line,Vector2.new(pa.X,pa.Y),Vector2.new(pb.X,pb.Y))
-                    setV(line,true)
-                else setV(line,false) end
-            end
-            idx=idx+1
-        end
-    end
-    for i=idx,#t.bones do setV(t.bones[i],false) end
 end
 
 local function renderESP()
     if not DRAW_OK then return end
-    if not CFG.esp then
-        for _,t in pairs(espCache) do hideAll(t) end; return
-    end
+    if not CFG.esp then for _,t in pairs(espCache) do hideAll(t) end return end
     for plr,t in pairs(espCache) do
-        local root,head,hum,char = getChar(plr)
+        local root,head,hum = getChar(plr)
         if not root or hum.Health<=0 or plr==LocalPlayer or sameTeam(plr) then hideAll(t); continue end
         local dist=(Camera.CFrame.Position-root.Position).Magnitude
         if dist>CFG.espMaxDist then hideAll(t); continue end
@@ -270,26 +101,13 @@ local function renderESP()
         local bot,onBot=Camera:WorldToViewportPoint(root.Position-Vector3.new(0,2,0))
         if not (onTop and onBot) then hideAll(t); continue end
         local hh=math.abs(bot.Y-top.Y); local ww=hh*0.55
-
-        if CFG.espBox then
-            setS(t.box,Vector2.new(ww,hh)); setP(t.box,Vector2.new(top.X-ww/2,top.Y)); setV(t.box,true)
-        else setV(t.box,false) end
-        if CFG.espName then setT(t.name,plr.Name); setP(t.name,Vector2.new(top.X,top.Y-16)); setV(t.name,true)
-        else setV(t.name,false) end
-        if CFG.espHealth then
-            setT(t.health,string.format("%d%%",math.floor(hum.Health/hum.MaxHealth*100)))
-            setP(t.health,Vector2.new(top.X,top.Y+hh+2)); setV(t.health,true)
-        else setV(t.health,false) end
-        if CFG.espDist then
-            setT(t.dist,string.format("%d studs",math.floor(dist)))
-            setP(t.dist,Vector2.new(top.X,top.Y+hh+16)); setV(t.dist,true)
-        else setV(t.dist,false) end
-
-        renderSkeleton(plr,char,t)
+        if CFG.espBox then setS(t.box,Vector2.new(ww,hh)); setP(t.box,Vector2.new(top.X-ww/2,top.Y)); setV(t.box,true) else setV(t.box,false) end
+        if CFG.espName then setT(t.name,plr.Name); setP(t.name,Vector2.new(top.X,top.Y-16)); setV(t.name,true) else setV(t.name,false) end
+        if CFG.espHealth then setT(t.health,string.format("%d%%",math.floor(hum.Health/hum.MaxHealth*100))); setP(t.health,Vector2.new(top.X,top.Y+hh+2)); setV(t.health,true) else setV(t.health,false) end
+        if CFG.espDist then setT(t.dist,string.format("%d studs",math.floor(dist))); setP(t.dist,Vector2.new(top.X,top.Y+hh+16)); setV(t.dist,true) else setV(t.dist,false) end
     end
 end
 
--- ==== TARGETING ====
 local function getClosestTargetPart()
     local mp=UserInputService:GetMouseLocation()
     local best,bestDist=nil,math.huge
@@ -306,144 +124,41 @@ local function getClosestTargetPart()
     return best
 end
 
--- ==== VECTOR AIMBOT ====
 local aimHeld=false
 local function updateVectorAimbot()
-    if not (CFG.aimbot and aimHeld and CFG.aimMode=="vector") then return end
+    if not (CFG.aimbot and aimHeld) then return end
     local target=getClosestTargetPart(); if not target then return end
     local desired=CFrame.new(Camera.CFrame.Position,target.Position)
     Camera.CFrame=Camera.CFrame:Lerp(desired,CFG.smooth)
 end
 
--- ==== SILENT AIMBOT ====
-local silentAvailable=false
-local function installSilent()
-    if not hookmetamethod or not getnamecallmethod then
-        warn("[Anme] hookmetamethod unavailable — silent off, vector only."); return
-    end
-    local ok=pcall(function()
-        local old
-        old=hookmetamethod(game,"__namecall",function(self,...)
-            local method=getnamecallmethod(); local args={...}
-            if CFG.aimbot and CFG.aimMode=="silent" and aimHeld
-               and (method=="Raycast" or method=="FindPartOnRay")
-               and (self==Workspace or tostring(self):find("Workspace")) then
-                local target=getClosestTargetPart()
-                if target and math.random(1,100)<=CFG.hitChance then
-                    local origin=args[1]
-                    if typeof(origin)=="Vector3" and typeof(args[2])=="Vector3" then
-                        args[2]=(target.Position-origin).Unit*args[2].Magnitude
-                    end
-                    return old(self,unpack(args))
-                end
-            end
-            return old(self,...)
-        end)
-    end)
-    silentAvailable=ok
-    if ok then print("[Anme] Silent aim installed.") else warn("[Anme] Silent hook failed — vector only.") end
-end
-pcall(installSilent)
-
--- ==== MOVEMENT: SPEED / NOCLIP / FLY ====
-local flyBV, flyBG
-local function updateMovement(dt)
+local function updateMovement()
     local char=LocalPlayer.Character; if not char then return end
     local hum=char:FindFirstChildOfClass("Humanoid")
-    local root=char:FindFirstChild("HumanoidRootPart")
-    if not hum or not root then return end
-
-    -- speed
-    if CFG.speed then hum.WalkSpeed=CFG.speedValue
-    else if hum.WalkSpeed==CFG.speedValue then hum.WalkSpeed=16 end end
-
-    -- noclip
+    if not hum then return end
+    if CFG.speed then hum.WalkSpeed=CFG.speedValue else if hum.WalkSpeed==CFG.speedValue then hum.WalkSpeed=16 end end
     if CFG.noclip then
         for _,v in ipairs(char:GetDescendants()) do
             if v:IsA("BasePart") and v.CanCollide then v.CanCollide=false end
         end
     end
-
-    -- fly
-    if CFG.fly then
-        if not flyBV or not flyBV.Parent then
-            flyBV=Instance.new("BodyVelocity")
-            flyBV.Name="AnmeFly"
-            flyBV.MaxForce=Vector3.new(1e5,1e5,1e5)
-            flyBV.Velocity=Vector3.zero
-            flyBV.Parent=root
-        end
-        local camCF=Camera.CFrame
-        local move=Vector3.zero
-        if UserInputService:IsKeyDown(Enum.KeyCode.W) then move+=camCF.LookVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.S) then move-=camCF.LookVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.A) then move-=camCF.RightVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.D) then move+=camCF.RightVector end
-        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then move+=Vector3.new(0,1,0) end
-        if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then move-=Vector3.new(0,1,0) end
-        if move.Magnitude>0 then flyBV.Velocity=move.Unit*CFG.flySpeed
-        else flyBV.Velocity=Vector3.zero end
-        hum.PlatformStand=true
-    else
-        if flyBV then flyBV:Destroy(); flyBV=nil end
-        if hum.PlatformStand then hum.PlatformStand=false end
-    end
 end
 
--- ==== INPUT ====
 UserInputService.InputBegan:Connect(function(input,gp)
     if gp then return end
-    if input.KeyCode==Enum.KeyCode.RightShift then
-        Menu.open=not Menu.open
-        if Menu.open then buildMenu() else clearMenu() end
-        return
-    end
     if input.KeyCode==CFG.aimKey then aimHeld=true end
-    if input.UserInputType==Enum.UserInputType.MouseButton1 then
-        local p=input.Position
-        if Menu.open and inRect(Vector2.new(p.X,p.Y),Vector2.new(Menu.x,Menu.y),Vector2.new(Menu.w,44)) then
-            Menu.dragging=true; Menu.dragOff=Vector2.new(p.X-Menu.x,p.Y-Menu.y); return
-        end
-        if Menu.open then
-            for _,c in ipairs(Menu.clickables) do
-                if inRect(Vector2.new(p.X,p.Y),c.pos,c.size) then
-                    if c.onClick then c.onClick() end
-                    if c.onDrag then Menu.dragSlider=c end
-                    return
-                end
-            end
-        end
-    end
 end)
-
-UserInputService.InputChanged:Connect(function(input)
-    if input.UserInputType==Enum.UserInputType.MouseMovement then
-        if Menu.dragging then
-            Menu.x=input.Position.X-Menu.dragOff.X
-            Menu.y=input.Position.Y-Menu.dragOff.Y
-            if Menu.built then buildMenu() end
-        elseif Menu.dragSlider and Menu.dragSlider.onDrag then
-            Menu.dragSlider.onDrag(input.Position.X)
-        end
-    end
-end)
-
 UserInputService.InputEnded:Connect(function(input)
     if input.KeyCode==CFG.aimKey then aimHeld=false end
-    if input.UserInputType==Enum.UserInputType.MouseButton1 then
-        Menu.dragging=false; Menu.dragSlider=nil
-    end
 end)
 
--- ==== MAIN LOOP ====
-RunService.RenderStepped:Connect(function(dt)
-    Menu.pulse=Menu.pulse+dt
-    renderESP()
+local frame=0
+RunService.RenderStepped:Connect(function()
+    frame=frame+1
+    if frame%2==0 then renderESP() end
     updateVectorAimbot()
-    updateMovement(dt)
+    updateMovement()
 end)
 
--- ==== BOOT ====
-if DRAW_OK then buildMenu() end
-print("[Anme] Full build loaded. ESP+skeleton on. RightShift=menu, E=aim.")
-if not silentAvailable then warn("[Anme] Silent off — vector fallback active.") end
+print("[Anme] Safe core loaded. ESP on (no skeleton), hold E = vector aim.")
+if not DRAW_OK then warn("[Anme] Drawing unavailable — ESP disabled.") end
